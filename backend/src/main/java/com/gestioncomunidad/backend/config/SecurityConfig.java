@@ -23,6 +23,9 @@ public class SecurityConfig {
         http
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/login", "/error","/api/csrf").permitAll()
+                // Registro y aceptación son públicos, pero conservan la protección CSRF.
+                .requestMatchers(org.springframework.http.HttpMethod.POST,
+                        "/api/registro/vecinos", "/api/registro/tecnicos", "/api/registro/invitaciones/aceptacion").permitAll()
                 .anyRequest().authenticated()
             )
             .formLogin(form -> form

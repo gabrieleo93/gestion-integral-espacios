@@ -58,7 +58,8 @@ class OrdenesHttpMysqlTests {
             db.update("INSERT INTO usuarios(nombre,apellidos,email,password,estado,id_rol) SELECT ?, 'Prueba', ?, ?, 'ACTIVO', id_rol FROM roles WHERE nombre=?", name, email, encoder.encode(password), role);
             int id = db.queryForObject("SELECT id_usuario FROM usuarios WHERE email=?", Integer.class, email);
             users.put(name, id); emails.put(name, email);
-            if (!name.equals("ajeno")) db.update("INSERT INTO usuarios_comunidades(id_usuario,id_comunidad,estado) VALUES (?,?,?)", id, community, name.equals("pendiente") ? "PENDIENTE" : "ACTIVO");
+            // Los recorridos técnicos completos se prueban sin pertenencia, como un alta pública nueva.
+            if (!name.equals("ajeno") && !name.equals("tecnico")) db.update("INSERT INTO usuarios_comunidades(id_usuario,id_comunidad,estado) VALUES (?,?,?)", id, community, name.equals("pendiente") ? "PENDIENTE" : "ACTIVO");
         }
     }
 
@@ -934,7 +935,7 @@ class OrdenesHttpMysqlTests {
         }
     }
 
-    @Test void trabajoTecnicoExigeRolAsignacionYPertenencia() throws Exception {
+    @Test void trabajoTecnicoExigeCuentaActivaYAsignacionSinPertenencia() throws Exception {
         try (var autor = session("autor"); var admin = session("admin"); var tecnico = session("tecnico")) {
             int id = trabajoAsignado(autor, admin);
             String path = "/api/tecnico/trabajos/" + id;
@@ -956,12 +957,12 @@ class OrdenesHttpMysqlTests {
                 assertEquals(403, otro.call("PUT", path + "/inicio", null, true).statusCode());
             }
             db.update("UPDATE usuarios_comunidades SET estado='INACTIVO' WHERE id_usuario=? AND id_comunidad=?", users.get("tecnico"), community);
-            assertEquals("[]", tecnico.call("GET", "/api/tecnico/trabajos", null, false).body());
-            assertEquals(403, tecnico.call("GET", path + "/historial", null, false).statusCode());
-            assertEquals(403, tecnico.call("PUT", path + "/inicio", null, true).statusCode());
+            assertEquals(1, json.readTree(tecnico.call("GET", "/api/tecnico/trabajos", null, false).body()).size());
+            assertEquals(200, tecnico.call("GET", path + "/historial", null, false).statusCode());
+            assertEquals(204, tecnico.call("PUT", path + "/inicio", null, true).statusCode());
             db.update("UPDATE usuarios SET estado='INACTIVO' WHERE id_usuario=?", users.get("tecnico"));
             assertEquals(403, tecnico.call("GET", "/api/tecnico/trabajos", null, false).statusCode());
-            assertEquals(2, eventos(id));
+            assertEquals(3, eventos(id)); // Creación, asignación e inicio permitido sin pertenencia.
         }
     }
 
@@ -999,7 +1000,7 @@ class OrdenesHttpMysqlTests {
             String fecha = java.time.LocalDateTime.now().plusDays(2).withNano(0).toString();
             String body = asignacion(users.get("tecnico"), fecha);
             var lista = json.readTree(admin.call("GET", candidatos, null, false).body());
-            assertEquals(1, lista.size()); assertEquals(users.get("tecnico").intValue(), lista.get(0).get("id").asInt());
+            assertTrue(java.util.stream.StreamSupport.stream(lista.spliterator(), false).anyMatch(t -> t.get("id").asInt() == users.get("tecnico")));
             for (String name : List.of("autor", "vecino", "tecnico", "ajeno")) try (var s = session(name)) {
                 assertEquals(403, s.call("GET", candidatos, null, false).statusCode());
                 assertEquals(403, s.call("PUT", path, body, true).statusCode());
@@ -1033,12 +1034,11 @@ class OrdenesHttpMysqlTests {
             String candidatos = "/api/incidencias/" + id + "/tecnicos-disponibles";
             String body = asignacion(users.get("tecnico"), java.time.LocalDateTime.now().plusDays(2).toString());
             db.update("UPDATE usuarios SET estado='INACTIVO' WHERE id_usuario=?", users.get("tecnico"));
-            assertEquals("[]", admin.call("GET", candidatos, null, false).body());
+            assertFalse(java.util.stream.StreamSupport.stream(json.readTree(admin.call("GET", candidatos, null, false).body()).spliterator(), false).anyMatch(t -> t.get("id").asInt() == users.get("tecnico")));
             assertEquals(400, admin.call("PUT", path, body, true).statusCode());
             db.update("UPDATE usuarios SET estado='ACTIVO' WHERE id_usuario=?", users.get("tecnico"));
             db.update("UPDATE usuarios_comunidades SET estado='PENDIENTE' WHERE id_usuario=? AND id_comunidad=?", users.get("tecnico"), community);
-            assertEquals("[]", admin.call("GET", candidatos, null, false).body());
-            assertEquals(400, admin.call("PUT", path, body, true).statusCode());
+            assertTrue(java.util.stream.StreamSupport.stream(json.readTree(admin.call("GET", candidatos, null, false).body()).spliterator(), false).anyMatch(t -> t.get("id").asInt() == users.get("tecnico")));
             db.update("UPDATE usuarios_comunidades SET estado='ACTIVO' WHERE id_usuario=? AND id_comunidad=?", users.get("tecnico"), community);
             for (String estado : List.of("EN_PROCESO", "PENDIENTE_CONFIRMACION", "PENDIENTE_CIERRE", "FINALIZADA", "RECHAZADA")) {
                 db.update("UPDATE incidencias SET estado=? WHERE id_incidencia=?", estado, id);

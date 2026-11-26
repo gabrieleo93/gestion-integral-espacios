@@ -14,6 +14,11 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(ConflictoException.class)
+    public ResponseEntity<ErrorResponse> conflicto(ConflictoException exception) {
+        return ResponseEntity.status(409).body(new ErrorResponse(409, exception.getMessage(), Map.of()));
+    }
+
     // Mantiene respuestas JSON también cuando el contenedor rechaza un multipart demasiado grande.
     @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
     public ResponseEntity<ErrorResponse> archivoGrande(Exception exception) {

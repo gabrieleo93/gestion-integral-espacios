@@ -36,6 +36,8 @@ public class EvidenciaService {
         String rol = u.getRol().getNombre();
         boolean tecnicoAsignado = "TECNICO".equals(rol) && i.getTecnicoAsignado() != null
                 && u.getId().equals(i.getTecnicoAsignado().getId());
+        // El técnico accede por asignación; la pertenencia sigue siendo obligatoria para vecinos y administradores.
+        if (tecnicoAsignado) return;
         if ((!"USUARIO".equals(rol) && !"ADMINISTRADOR".equals(rol) && !tecnicoAsignado)
                 || !pertenencias.existsByUsuario_IdAndComunidad_IdAndEstado(u.getId(), i.getEspacio().getComunidad().getId(), EstadoUsuario.ACTIVO))
             throw new OperacionNoPermitidaException("No tienes permiso para consultar estas evidencias");

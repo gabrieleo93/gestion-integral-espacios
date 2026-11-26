@@ -46,10 +46,9 @@ public class AsignacionTecnicoService {
                 new RecursoNoEncontradoException("Incidencia no encontrada"));
         Integer comunidadId = incidencia.getEspacio().getComunidad().getId();
         comprobarComunidad(actor, comunidadId);
-        return pertenencias.findByComunidad_IdAndEstadoAndUsuario_EstadoAndUsuario_Rol_NombreOrderByUsuario_NombreAscUsuario_IdAsc(
-                comunidadId, EstadoUsuario.ACTIVO, EstadoUsuario.ACTIVO, "TECNICO").stream()
-                .map(p -> new TecnicoResponse(p.getUsuario().getId(),
-                        p.getUsuario().getNombre() + " " + p.getUsuario().getApellidos())).toList();
+        // La comunidad limita al administrador; los candidatos proceden de la bolsa global activa.
+        return usuarios.findByEstadoAndRol_NombreOrderByNombreAscIdAsc(EstadoUsuario.ACTIVO, "TECNICO").stream()
+                .map(t -> new TecnicoResponse(t.getId(), t.getNombre() + " " + t.getApellidos())).toList();
     }
 
     @Transactional
@@ -63,9 +62,8 @@ public class AsignacionTecnicoService {
         Usuario tecnico = usuarios.findById(request.tecnicoId()).orElseThrow(() ->
                 new DatosNoValidosException("El técnico no existe"));
         // Se vuelve a validar al guardar: el selector puede haber quedado desactualizado.
-        if (tecnico.getEstado() != EstadoUsuario.ACTIVO || !"TECNICO".equals(tecnico.getRol().getNombre())
-                || !pertenencias.existsByUsuario_IdAndComunidad_IdAndEstado(tecnico.getId(), comunidadId, EstadoUsuario.ACTIVO))
-            throw new DatosNoValidosException("El técnico debe estar activo y pertenecer activamente a esta comunidad");
+        if (tecnico.getEstado() != EstadoUsuario.ACTIVO || !"TECNICO".equals(tecnico.getRol().getNombre()))
+            throw new DatosNoValidosException("El técnico debe tener cuenta activa y rol TECNICO");
         // MySQL guarda estas fechas con precisión de segundos; normalizamos también la comparación.
         LocalDateTime prevista = request.fechaPrevista().truncatedTo(ChronoUnit.SECONDS);
         if (incidencia.getEstado() == EstadoIncidencia.ASIGNADA && incidencia.getTecnicoAsignado() != null

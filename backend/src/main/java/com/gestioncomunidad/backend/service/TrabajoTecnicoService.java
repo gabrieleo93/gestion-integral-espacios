@@ -13,14 +13,12 @@ import com.gestioncomunidad.backend.repositories.*;
 @Service
 public class TrabajoTecnicoService {
     private final UsuarioRepository usuarios;
-    private final UsuarioComunidadRepository pertenencias;
     private final IncidenciaRepository incidencias;
     private final HistorialIncidenciaRepository historial;
 
-    public TrabajoTecnicoService(UsuarioRepository usuarios, UsuarioComunidadRepository pertenencias,
+    public TrabajoTecnicoService(UsuarioRepository usuarios,
             IncidenciaRepository incidencias, HistorialIncidenciaRepository historial) {
         this.usuarios = usuarios;
-        this.pertenencias = pertenencias;
         this.incidencias = incidencias;
         this.historial = historial;
     }
@@ -37,9 +35,8 @@ public class TrabajoTecnicoService {
         // Todas las escrituras comparten bloqueo con edición y asignación para serializar estados.
         Incidencia i = (escritura ? incidencias.findByIdParaActualizar(id) : incidencias.findById(id))
                 .orElseThrow(() -> new RecursoNoEncontradoException("Incidencia no encontrada"));
-        if (i.getTecnicoAsignado() == null || !actor.getId().equals(i.getTecnicoAsignado().getId())
-                || !pertenencias.existsByUsuario_IdAndComunidad_IdAndEstado(actor.getId(),
-                        i.getEspacio().getComunidad().getId(), EstadoUsuario.ACTIVO))
+        // La asignación, junto con la cuenta técnica activa, habilita exclusivamente este trabajo.
+        if (i.getTecnicoAsignado() == null || !actor.getId().equals(i.getTecnicoAsignado().getId()))
             throw new OperacionNoPermitidaException("No tienes permiso para acceder a este trabajo");
         return i;
     }
@@ -54,11 +51,8 @@ public class TrabajoTecnicoService {
     @Transactional(readOnly = true)
     public List<TrabajoTecnicoResponse> listar(Integer actorId) {
         Usuario actor = tecnico(actorId);
-        var comunidades = pertenencias.findByUsuario_IdAndEstado(actor.getId(), EstadoUsuario.ACTIVO)
-                .stream().map(p -> p.getComunidad().getId()).distinct().toList();
-        if (comunidades.isEmpty()) return List.of();
-        return incidencias.findByTecnicoAsignado_IdAndEspacio_Comunidad_IdInOrderByFechaCreacionDescIdDesc(
-                actor.getId(), comunidades).stream().map(this::respuesta).toList();
+        return incidencias.findByTecnicoAsignado_IdOrderByFechaCreacionDescIdDesc(
+                actor.getId()).stream().map(this::respuesta).toList();
     }
 
     @Transactional(readOnly = true)

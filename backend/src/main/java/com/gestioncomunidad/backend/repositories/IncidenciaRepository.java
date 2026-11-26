@@ -35,9 +35,8 @@ public interface IncidenciaRepository
 
     List<Incidencia> findByTecnicoAsignado_Id(Integer tecnicoId);
 
-    // La asignación por sí sola no conserva el acceso si se pierde la pertenencia activa.
-    List<Incidencia> findByTecnicoAsignado_IdAndEspacio_Comunidad_IdInOrderByFechaCreacionDescIdDesc(
-            Integer tecnicoId, Collection<Integer> comunidadesIds);
+    // El técnico de la bolsa solo ve lo asignado, sin necesitar pertenencia comunitaria.
+    List<Incidencia> findByTecnicoAsignado_IdOrderByFechaCreacionDescIdDesc(Integer tecnicoId);
 
     List<Incidencia> findByEspacio_Comunidad_Id(Integer comunidadId);
 

@@ -40,6 +40,8 @@ public class PresupuestoService {
         String rol = u.getRol().getNombre();
         boolean tecnico = "TECNICO".equals(rol) && i.getTecnicoAsignado() != null
                 && u.getId().equals(i.getTecnicoAsignado().getId());
+        // La bolsa de técnicos no necesita pertenencia; se limita al responsable asignado.
+        if (tecnico) return;
         if ((!"USUARIO".equals(rol) && !"ADMINISTRADOR".equals(rol) && !tecnico)
                 || !pertenencias.existsByUsuario_IdAndComunidad_IdAndEstado(u.getId(), i.getEspacio().getComunidad().getId(), EstadoUsuario.ACTIVO))
             throw new OperacionNoPermitidaException("No tienes acceso a los presupuestos de esta incidencia");

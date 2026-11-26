@@ -42,7 +42,7 @@ Este permiso de consulta no concede permisos de modificación.
 ## Funcionalidades pendientes
 
 - Frontend y pantallas propias de la aplicación.
-- Registro y administración de usuarios.
+- Recuperación de contraseña, verificación de correo y gestión posterior de cuentas.
 - Integración de las operaciones implementadas con las pantallas del frontend.
 - Autenticación mediante JWT, prevista inicialmente.
 - Ampliación de pruebas de seguridad, API y consultas.
@@ -92,6 +92,7 @@ database/
   03_estado_facturacion_costes.sql
   04_historial_pertenencias.sql
   05_reuniones_actas.sql
+  06_registro_invitaciones.sql
 
 README.md
 .gitignore
@@ -129,6 +130,7 @@ de la carpeta database en este orden:
 4. 03_estado_facturacion_costes.sql
 5. 04_historial_pertenencias.sql
 6. 05_reuniones_actas.sql
+7. 06_registro_invitaciones.sql
 
 En una instalación existente, ejecutar solo los scripts que falten, sin repetir
 los anteriores. El cuarto aplica la decisión de facturación en costes y el quinto
@@ -189,6 +191,19 @@ cd backend
 Sustituir los valores de ejemplo por las credenciales locales.
 Las variables se aplican a esa terminal; deben configurarse de nuevo
 si se abre otra. No guardar credenciales reales en el repositorio.
+
+Como alternativa local, se pueden definir `spring.datasource.username` y
+`spring.datasource.password` en `backend/src/main/resources/application-local.properties`,
+excluido de Git. Este archivo solo se carga al activar el perfil `local`:
+
+```powershell
+# Desde backend
+.\mvnw.cmd "-Dspring-boot.run.profiles=local" spring-boot:run
+.\mvnw.cmd "-Dspring.profiles.active=local" test
+```
+
+El backend incluye Actuator. Sus rutas requieren autenticación con la
+configuración de seguridad actual; no se habilita acceso público a ellas.
 
 El backend utiliza el puerto 8080 de forma predeterminada.
 Hibernate valida el mapeo contra las tablas existentes; no crea
@@ -419,6 +434,104 @@ la respuesta es una lista vacía.
 
 ## Pruebas automatizadas
 
+### Validación conjunta del 26 de noviembre de 2026
+
+Ejecutado desde `backend` con la configuración MySQL local excluida de Git:
+
+```powershell
+.\mvnw.cmd -o "-Dspring.profiles.active=local" test
+```
+
+Resultado: **85 pruebas, 0 fallos, 0 errores y 0 omitidas; BUILD SUCCESS**.
+Incluye los 84 casos funcionales y `BackendApplicationTests` (arranque del contexto).
+La opción `-o` utiliza las dependencias ya descargadas; omitirla en la primera
+instalación. Las pruebas HTTP usan puertos aleatorios y datos propios en MySQL
+de desarrollo. Los errores provocados para comprobar reversiones son esperados.
+
+### Registro de cuentas, invitaciones administrativas y comunidades
+
+El registro público crea vecinos o técnicos mediante rutas separadas. El rol
+lo asigna el servidor: no se puede elegir ADMINISTRADOR enviándolo en el JSON.
+Las cuentas se crean activas, sin pertenencias. El vecino solicita pertenencia
+y necesita aprobación administrativa. El técnico queda disponible para asignación,
+sin acceso general a incidencias: consulta sus trabajos asignados.
+
+El administrador principal se crea desde el entorno del servidor, una sola vez.
+Solo él puede invitar administradores. La invitación está vinculada a un correo,
+caduca a las 48 horas y se consume una sola vez. Su aceptación crea una cuenta
+administrativa ordinaria, no otro principal. El destinatario elige su contraseña.
+Se almacena únicamente el hash del token; el secreto se devuelve al emisor una
+vez, con Cache-Control: no-store. No hay envío automático de correo: el emisor
+debe compartir la invitación con el destinatario. No poner tokens en logs ni Git.
+
+Todo administrador activo puede crear una comunidad. La comunidad y su pertenencia
+administrativa ACTIVA se guardan en una transacción. El principal no obtiene
+acceso automático a las comunidades de los administradores invitados.
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| POST | `/api/registro/vecinos` | Público con CSRF; rol USUARIO |
+| POST | `/api/registro/tecnicos` | Público con CSRF; rol TECNICO |
+| POST | `/api/invitaciones` | Solo administrador principal activo |
+| POST | `/api/registro/invitaciones/aceptacion` | Público con CSRF e invitación válida |
+| POST | `/api/comunidades` | Administrador activo |
+| GET | `/api/comunidades/mias` | Comunidades del administrador activo |
+
+Datos del registro: `nombre`, `apellidos`, `email`, `password` y `telefono`
+opcional. Correo único, normalizado a minúsculas; contraseña de al menos 12
+caracteres y hasta 72 bytes UTF-8, almacenada con BCrypt. Respuestas sin contraseña.
+Un correo duplicado devuelve 409. Las validaciones inválidas devuelven 400 y
+los permisos insuficientes, 403. El registro no inicia sesión automáticamente.
+
+Para invitar, enviar `email` y `rol: "ADMINISTRADOR"`. Para aceptar, enviar
+`token` y `cuenta`, siendo `cuenta` el objeto de registro anterior con el correo
+de la invitación. Obtener primero `/api/csrf`, conservar la cookie y enviar el
+token CSRF también en las operaciones públicas. Tras el registro, usar `/login`.
+
+Datos de comunidad: `nombre`, `direccion`, `ciudad`, `codigoPostal` opcional y
+`descripcion` opcional. El creador se obtiene de la sesión, nunca del JSON.
+
+#### Preparar el primer administrador
+
+Aplicar antes `06_registro_invitaciones.sql` con la cuenta administradora de MySQL.
+La tabla del principal tiene una sola fila y se bloquea durante la creación para
+evitar duplicados entre arranques simultáneos. No se promueven cuentas existentes:
+usar un correo nuevo. Una vez creado, reiniciar no sustituye la cuenta ni su contraseña.
+
+Desde PowerShell, dentro de `backend`, con la aplicación detenida:
+
+```powershell
+$env:ADMIN_INICIAL_NOMBRE = Read-Host 'Nombre'
+$env:ADMIN_INICIAL_APELLIDOS = Read-Host 'Apellidos'
+$env:ADMIN_INICIAL_EMAIL = Read-Host 'Correo nuevo del administrador principal'
+$claveInicial = Read-Host 'Contraseña (mínimo 12 caracteres)' -AsSecureString
+$env:ADMIN_INICIAL_PASSWORD = [System.Net.NetworkCredential]::new('', $claveInicial).Password
+try {
+    .\mvnw.cmd "-Dspring-boot.run.arguments=--app.admin-inicial.habilitado=true" spring-boot:run
+} finally {
+    Remove-Item Env:ADMIN_INICIAL_NOMBRE, Env:ADMIN_INICIAL_APELLIDOS, Env:ADMIN_INICIAL_EMAIL, Env:ADMIN_INICIAL_PASSWORD -ErrorAction SilentlyContinue
+    $claveInicial.Dispose()
+}
+```
+
+Al detener con Ctrl+C se retiran las variables del proceso PowerShell. Los siguientes
+arranques se hacen normalmente, sin habilitar el aprovisionamiento inicial. No
+guardar la contraseña en application.properties ni en el repositorio.
+
+RegistroHttpMysqlTests cubre registro público, protección del rol, CSRF,
+contraseñas, duplicados, permisos de invitación, caducidad, correo destinatario,
+consumo concurrente, alta de comunidad con aprobación vecinal y reversión si falla
+la pertenencia. Las pruebas que necesitan el principal usan una base de desarrollo
+sin principal configurado; si existe uno real, se omiten esos casos sin sustituirlo.
+
+Validación del 12 de noviembre de 2026: los 8 casos nuevos de registro pasaron
+sin omisiones. Tras adaptar la bolsa de técnicos, la ejecución conjunta de 84
+casos dio 83 correctos y una expectativa antigua de historial (esperaba 2 eventos
+en vez de 3). Corregida esa expectativa, el caso se volvió a ejecutar y pasó.
+Quedan así verificados los 84 casos entre la ejecución conjunta y la repetición
+dirigida, sin fallos pendientes. Los recorridos de trabajo, evidencias y presupuestos
+se ejecutaron con un técnico sin pertenencias comunitarias.
+
 ### Órdenes 11 y 12: reuniones, actas, costes y facturación
 
 El administrador con cuenta y pertenencia activas crea reuniones de su comunidad
@@ -465,7 +578,8 @@ emisión fiscal de facturas ni cobros.
 
 El técnico asignado crea el presupuesto porque estima la reparación. El
 administrador de la comunidad consulta esa propuesta y abre la votación.
-Ambos requieren cuenta y pertenencia activas; la incidencia debe estar ASIGNADA
+Ambos requieren cuenta activa; el administrador necesita pertenencia activa y
+el técnico debe ser el asignado, sin pertenencia obligatoria. La incidencia debe estar ASIGNADA
 o EN_PROCESO al crear el presupuesto y al abrir su votación. No se añade un canal
 externo de envío: el administrador recibe las propuestas mediante el listado API.
 
@@ -638,7 +752,8 @@ Permisos acordados:
 - ANTES: creador o administrador de la comunidad, solo en PENDIENTE.
 - DURANTE y DESPUES: técnico asignado, solo en EN_PROCESO, antes de finalizar.
 - Consulta y descarga: vecinos y administradores de la comunidad; técnicos solo
-  de sus trabajos asignados. Cuenta y pertenencia deben estar activas en cada petición.
+  de sus trabajos asignados. Cuenta activa en todos los casos; pertenencia activa
+  para vecinos y administradores. El técnico accede por su asignación.
 - Las fotos siguen siendo opcionales para finalizar. No se añaden operaciones de
   eliminación ni sustitución: una subida válida crea otra evidencia y otro evento.
 
@@ -787,8 +902,8 @@ CIERRE. Los datos propios de las pruebas se eliminan al terminar.
 
 ### Orden 5: trabajo del técnico
 
-El técnico debe tener cuenta activa, ser el responsable asignado y conservar
-pertenencia activa a la comunidad. Todas las rutas verifican estas reglas en el
+El técnico debe tener cuenta activa y ser el responsable asignado; no necesita
+pertenencia a la comunidad. Todas las rutas verifican estas reglas en el
 servidor, incluso si la sesión se abrió antes de desactivar la cuenta.
 Las consultas vecinales/administrativas existentes conservan sus permisos.
 
@@ -815,7 +930,7 @@ Un bloqueo de escritura evita transiciones simultáneas incompatibles; estado,
 fechas e historial se guardan dentro de la misma transacción.
 
 Todas las escrituras requieren CSRF. Datos inválidos producen 400; rol,
-asignación, pertenencia o estado no permitidos producen 403; ID inexistente, 404.
+asignación o estado no permitidos producen 403; ID inexistente, 404.
 El técnico no confirma ni cierra: fecha_confirmacion y fecha_cierre permanecen
 sin alterar durante su actuación. Esas operaciones están implementadas en el orden 6. Las evidencias continúan
 implementadas en el orden 8; no se exige adjuntar fotos para finalizar.
@@ -832,8 +947,8 @@ La prueba concurrente obtuvo un 204 y un 403, con un único evento FIN_REPARACIO
 ### Orden 4: asignación inicial de técnico
 
 La asignación requiere un administrador con cuenta y pertenencia activas a la
-comunidad de la incidencia. El técnico también debe tener cuenta activa, rol
-TECNICO y pertenencia activa a esa misma comunidad. El selector refleja esa
+comunidad de la incidencia. El técnico debe tener cuenta activa y rol TECNICO,
+sin pertenencia obligatoria a la comunidad. El selector refleja esa
 elegibilidad; no calcula disponibilidad horaria ni carga de trabajo.
 
 | Método | Ruta | Resultado |
@@ -866,8 +981,8 @@ no permitidos; 404 para incidencia inexistente. Los candidatos se vuelven a
 validar al guardar. No se modifica el esquema SQL, que ya contiene estos campos.
 
 Los tests del orden 4 están en OrdenesHttpMysqlTests: recorrido de asignación y
-repetición, permisos y CSRF, fechas inválidas, candidatos inactivos o sin pertenencia
-activa, estados no asignables y reversión ante fallo provocado del historial.
+repetición, permisos y CSRF, fechas inválidas, candidatos inactivos y asignación
+sin pertenencia técnica, estados no asignables y reversión ante fallo provocado del historial.
 La consulta de trabajos y las acciones del técnico pertenecen al orden 5.
 
 Validación del 11 de noviembre de 2026: 40 pruebas superadas, 0 fallos y
